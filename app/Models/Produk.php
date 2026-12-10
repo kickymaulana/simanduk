@@ -14,6 +14,11 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Produk extends Model
 {
+    public function packing(): HasOne
+    {
+        return $this->hasOne(Packing::class);
+    }
+
     public function proses(): BelongsTo
     {
         return $this->belongsTo(Proses::class, 'proses_id');

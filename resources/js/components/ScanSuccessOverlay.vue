@@ -80,7 +80,7 @@ watch(
         if (fixState.value) return;
 
         const isScanPacking = page.url.includes("/scan-packing");
-        const err = errors?.qr || errors?.qrcode_kardus || errors?.accessories || errors?.error;
+        const err = errors?.qr || errors?.qrcode_kardus || errors?.qrcode_produk || errors?.accessories || errors?.error;
         if (err && (page.url.includes("/scan/") || isScanPacking)) {
             isError.value = true;
             message.value = err;

@@ -3,12 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Departemen;
+use App\Models\Gudang;
+use App\Models\Kualitas;
+use App\Models\Merk;
+use App\Models\Packing;
 use App\Models\PengerjaanProduk;
 use App\Models\Produk;
 use App\Models\Proses;
 use App\Models\SesiKerja;
 use App\Models\Shift;
 use App\Models\User;
+use App\Models\Warna;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -59,6 +64,49 @@ class LaporanTraceOperatorTest extends TestCase
         }
 
         return $produk;
+    }
+
+    public function test_packing_operator_prefers_linked_scan_user_and_preserves_legacy_leader_for_both_types(): void
+    {
+        $scanner = User::factory()->create(['username' => 'actual-packer', 'name' => 'Actual Packing Scanner']);
+        $grade = Kualitas::create(['kualitas' => 'FG']);
+        $merk = Merk::create(['kualitas_id' => $grade->id, 'merk' => 'Trace Brand']);
+        $warna = Warna::create(['warna' => 'Putih']);
+        $gudang = Gudang::create(['gudang' => 'Trace Warehouse']);
+
+        foreach (['Body', 'Tangki'] as $index => $jenis) {
+            $proses = Proses::create(['departemen_id' => $this->proses->departemen_id, 'urutan' => $index + 2, 'proses' => "Packing {$jenis} Closet"]);
+            $linked = $this->produk("LINKED{$jenis}", ['2026-11-10 10:00:00']);
+            $legacy = $this->produk("LEGACY{$jenis}", ['2026-11-09 10:00:00']);
+            foreach ([$linked, $legacy] as $produk) {
+                $produk->update(['jenis' => $jenis]);
+                PengerjaanProduk::create([
+                    'user_id' => $scanner->id,
+                    'produk_id' => $produk->id,
+                    'sesi_kerja_id' => $this->sesi->id,
+                    'proses_id' => $proses->id,
+                    'status_kondisi' => 'OK',
+                ]);
+            }
+            $attributes = [
+                'jenis' => $jenis,
+                'kualitas_id' => $grade->id,
+                'merk_id' => $merk->id,
+                'warna_id' => $warna->id,
+                'gudang_id' => $gudang->id,
+                'user_id' => $scanner->id,
+            ];
+            Packing::create($attributes + ['qrcode_kardus' => "LEGACY-{$jenis}"]);
+            Packing::create($attributes + ['qrcode_kardus' => sprintf('PN%015d', $index + 1), 'produk_id' => $linked->id]);
+
+            $this->get(route('laporan.trace.operator', ['jenis' => $jenis]))->assertInertia(fn (Assert $page) => $page
+                ->where('produks.data.0.qrcode', "LINKED{$jenis}")
+                ->where('produks.data.0.operator.Opr Packing', $scanner->name)
+                ->where('produks.data.0.operator.Opr QC Visual', $this->user->name)
+                ->where('produks.data.1.qrcode', "LEGACY{$jenis}")
+                ->where('produks.data.1.operator.Opr Packing', $this->user->name));
+            $this->assertNull($legacy->fresh()->packing);
+        }
     }
 
     public function test_orders_by_latest_qc_row_and_keeps_unscanned_products_last(): void

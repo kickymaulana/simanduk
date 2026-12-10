@@ -28,8 +28,10 @@ const props = defineProps<{
 }>();
 
 const qrInput = ref<HTMLInputElement | null>(null);
+const produkInput = ref<HTMLInputElement | null>(null);
 const form = useForm({
     qrcode_kardus: "",
+    qrcode_produk: "",
     jenis: "Body",
     merk_id: "",
     warna_id: "",
@@ -55,6 +57,21 @@ const toggleAccessory = (id: number, checked: boolean) => {
 };
 
 const focusQr = () => nextTick(() => qrInput.value?.focus());
+const focusProduk = () => nextTick(() => produkInput.value?.focus());
+const focusError = () => form.errors.qrcode_kardus || !form.qrcode_kardus ? focusQr() : focusProduk();
+const scanCardboard = () => {
+    if (form.processing) return;
+    form.qrcode_kardus = form.qrcode_kardus.trim().toUpperCase();
+    form.clearErrors("qrcode_kardus");
+    if (!/^PN[A-Z0-9]{15}$/.test(form.qrcode_kardus)) {
+        const message = "QR kardus harus PN diikuti 15 karakter huruf atau angka.";
+        form.setError("qrcode_kardus", message);
+        showScanError(message);
+        focusQr();
+        return;
+    }
+    focusProduk();
+};
 const showScanError = (message: string) => window.dispatchEvent(new CustomEvent("scan-packing-error", {
     detail: { message, qr: form.qrcode_kardus },
 }));
@@ -64,6 +81,7 @@ const validateBeforeScan = () => {
 
     const requiredFields = [
         ["qrcode_kardus", form.qrcode_kardus, "QR kardus wajib dipindai."],
+        ["qrcode_produk", form.qrcode_produk, "QR produk wajib dipindai."],
         ["merk_id", form.merk_id, "Pilih merk sebelum memindai QR."],
         ["warna_id", form.warna_id, "Pilih warna sebelum memindai QR."],
         ["gudang_id", form.gudang_id, "Pilih gudang sebelum memindai QR."],
@@ -74,6 +92,13 @@ const validateBeforeScan = () => {
             form.setError(field, message);
         }
     });
+
+    if (form.qrcode_kardus && !/^PN[A-Z0-9]{15}$/.test(form.qrcode_kardus)) {
+        form.setError("qrcode_kardus", "QR kardus harus PN diikuti 15 karakter huruf atau angka.");
+    }
+    if (form.qrcode_produk && !/^DN[0-9]{8}$/.test(form.qrcode_produk)) {
+        form.setError("qrcode_produk", "QR produk harus DN diikuti 8 digit angka.");
+    }
 
     if (!form.accessories.length) {
         form.setError("accessories", "Pilih minimal satu aksesori sebelum memindai QR.");
@@ -97,26 +122,28 @@ const validateBeforeScan = () => {
 };
 
 const submitFromScanner = () => {
+    if (form.processing) return;
     form.qrcode_kardus = form.qrcode_kardus.trim().toUpperCase();
+    form.qrcode_produk = form.qrcode_produk.trim().toUpperCase();
 
     if (!validateBeforeScan()) {
         showScanError(Object.values(form.errors)[0] || "Data packing belum lengkap.");
-        focusQr();
+        focusError();
         return;
     }
 
     form.post(route("scan.packing.store"), {
         preserveScroll: true,
         onSuccess: () => {
-            form.qrcode_kardus = "";
+            form.reset("qrcode_kardus", "qrcode_produk");
             form.clearErrors();
             focusQr();
         },
         onError: (errors) => {
             showScanError(Object.values(errors)[0] || "Data packing gagal disimpan.");
-            focusQr();
+            focusError();
         },
-        onFinish: focusQr,
+        onFinish: () => form.hasErrors ? focusError() : focusQr(),
     });
 };
 
@@ -211,20 +238,37 @@ onMounted(focusQr);
                         <p class="text-sm text-destructive">{{ form.errors.accessories }}</p>
                     </div>
 
-                    <div class="space-y-2">
-                        <Label for="qrcode_kardus">QR Kardus</Label>
-                        <Input
-                            id="qrcode_kardus"
-                            ref="qrInput"
-                            v-model="form.qrcode_kardus"
-                            autocomplete="off"
-                            placeholder="Scan QR lalu tekan Enter"
-                            :disabled="form.processing"
-                            @keydown.enter.prevent="submitFromScanner"
-                        />
-                        <p class="text-sm text-destructive">{{ form.errors.qrcode_kardus }}</p>
-                        <p v-if="form.errors.error" class="text-sm text-destructive">{{ form.errors.error }}</p>
+                    <div class="grid gap-4 md:grid-cols-2">
+                        <div class="space-y-2">
+                            <Label for="qrcode_kardus">QR Kardus</Label>
+                            <input
+                                id="qrcode_kardus"
+                                ref="qrInput"
+                                v-model="form.qrcode_kardus"
+                                class="w-full rounded-md border p-2"
+                                autocomplete="off"
+                                placeholder="PN + 15 karakter, lalu Enter"
+                                :disabled="form.processing"
+                                @keydown.enter.prevent="scanCardboard"
+                            />
+                            <p class="text-sm text-destructive">{{ form.errors.qrcode_kardus }}</p>
+                        </div>
+                        <div class="space-y-2">
+                            <Label for="qrcode_produk">QR Produk</Label>
+                            <input
+                                id="qrcode_produk"
+                                ref="produkInput"
+                                v-model="form.qrcode_produk"
+                                class="w-full rounded-md border p-2"
+                                autocomplete="off"
+                                placeholder="DN + 8 digit, lalu Enter"
+                                :disabled="form.processing"
+                                @keydown.enter.prevent="submitFromScanner"
+                            />
+                            <p class="text-sm text-destructive">{{ form.errors.qrcode_produk }}</p>
+                        </div>
                     </div>
+                    <p v-if="form.errors.error" class="text-sm text-destructive">{{ form.errors.error }}</p>
                 </div>
             </CardContent>
         </Card>

@@ -27,6 +27,7 @@ class LaporanTraceController extends Controller
                 'kualitas:id,kualitas',
                 'warna:id,warna',
                 'oven:id,oven',
+                'packing.user:id,name',
                 'pengerjaan_produks' => fn ($q) => $q->with([
                     'sesiKerja.leader:id,name',
                     'sesiKerja.shift:id,shift',
@@ -131,6 +132,8 @@ class LaporanTraceController extends Controller
         foreach ($operatorCols as $label => $prosesName) {
             $operator[$label] = $ops[$prosesName] ?? null;
         }
+
+        $operator['Opr Packing'] = $produk->packing?->user?->name ?? $operator['Opr Packing'];
 
         return [
             'id' => $produk->id,
