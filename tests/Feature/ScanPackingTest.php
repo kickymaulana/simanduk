@@ -55,14 +55,14 @@ class ScanPackingTest extends TestCase
         $this->warna = Warna::create(['warna' => 'Putih']);
         $this->gudang = Gudang::create(['gudang' => 'Gudang A']);
         $this->aksesoriSatu = Aksesori::create([
-            'aksesori' => 'SC-001',
-            'part_number' => 'SC-001',
+            'aksesori' => 'PART-003847-IMP',
+            'part_number' => 'PART-003847-IMP',
             'description' => 'Seat Cover',
             'stok' => 10,
         ]);
         $this->aksesoriDua = Aksesori::create([
-            'aksesori' => 'BT-002',
-            'part_number' => 'BT-002',
+            'aksesori' => 'PART-003849-IMP',
+            'part_number' => 'PART-003849-IMP',
             'description' => 'Baut',
             'stok' => 20,
         ]);
@@ -78,13 +78,13 @@ class ScanPackingTest extends TestCase
             'warna_id' => $this->warna->id,
             'gudang_id' => $this->gudang->id,
             'accessories' => [
-                ['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 1],
-                ['aksesori_id' => $this->aksesoriDua->id, 'quantity' => 4],
+                ['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 99],
+                ['aksesori_id' => $this->aksesoriDua->id, 'quantity' => 99],
             ],
         ], $overrides);
     }
 
-    public function test_grade_is_derived_from_brand_and_multiple_accessories_are_stored(): void
+    public function test_grade_is_derived_from_brand_and_fixed_body_accessory_is_stored(): void
     {
         $response = $this->actingAs($this->user)->post('/scan-packing', $this->payload([
             'kualitas_id' => 999999,
@@ -93,7 +93,7 @@ class ScanPackingTest extends TestCase
         $response->assertRedirect(route('scan.packing.index'));
         $response->assertSessionHas('scan_qr', 'PN1234567890ABCDE');
         $response->assertSessionHas('scan_mode', 'Packing Berhasil');
-        $response->assertSessionHas('scan_detail.total_aksesori', 5);
+        $response->assertSessionHas('scan_detail.total_aksesori', 1);
         $this->assertDatabaseHas('packing', [
             'qrcode_kardus' => 'PN1234567890ABCDE',
             'jenis' => 'Body',
@@ -105,9 +105,8 @@ class ScanPackingTest extends TestCase
         $this->assertSame('DN00000001', $packing->produk->qrcode);
         $this->assertTrue($packing->produk->packing->is($packing));
         $this->assertDatabaseHas('packing_accessories', ['packing_id' => $packing->id, 'aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 1]);
-        $this->assertDatabaseHas('packing_accessories', ['packing_id' => $packing->id, 'aksesori_id' => $this->aksesoriDua->id, 'quantity' => 4]);
         $this->assertSame(9, $this->aksesoriSatu->fresh()->stok);
-        $this->assertSame(16, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
         $this->assertDatabaseHas('pergerakan_stok_aksesori', [
             'aksesori_id' => $this->aksesoriSatu->id,
             'packing_id' => $packing->id,
@@ -117,15 +116,8 @@ class ScanPackingTest extends TestCase
             'stok_sebelum' => 10,
             'stok_sesudah' => 9,
         ]);
-        $this->assertDatabaseHas('pergerakan_stok_aksesori', [
-            'aksesori_id' => $this->aksesoriDua->id,
-            'packing_id' => $packing->id,
-            'user_id' => $this->user->id,
-            'tipe' => 'KELUAR_PACKING',
-            'quantity' => 4,
-            'stok_sebelum' => 20,
-            'stok_sesudah' => 16,
-        ]);
+        $this->assertDatabaseMissing('packing_accessories', ['packing_id' => $packing->id, 'aksesori_id' => $this->aksesoriDua->id]);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 1);
     }
 
     public function test_grade_is_hidden_from_packing_props_and_flash_while_still_saved_from_brand(): void
@@ -178,10 +170,10 @@ class ScanPackingTest extends TestCase
             ->assertSessionHasErrors('qrcode_kardus');
 
         $this->assertDatabaseCount('packing', 1);
-        $this->assertDatabaseCount('packing_accessories', 2);
-        $this->assertDatabaseCount('pergerakan_stok_aksesori', 2);
+        $this->assertDatabaseCount('packing_accessories', 1);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 1);
         $this->assertSame(9, $this->aksesoriSatu->fresh()->stok);
-        $this->assertSame(16, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
     }
 
     public function test_brand_automatically_sets_its_own_grade(): void
@@ -239,10 +231,10 @@ class ScanPackingTest extends TestCase
             ->assertSessionHasErrors('qrcode_produk');
 
         $this->assertDatabaseCount('packing', 1);
-        $this->assertDatabaseCount('packing_accessories', 2);
-        $this->assertDatabaseCount('pergerakan_stok_aksesori', 2);
+        $this->assertDatabaseCount('packing_accessories', 1);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 1);
         $this->assertSame(9, $this->aksesoriSatu->fresh()->stok);
-        $this->assertSame(16, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
     }
 
     public function test_legacy_rows_keep_null_links_and_do_not_claim_existing_products(): void
@@ -296,50 +288,130 @@ class ScanPackingTest extends TestCase
         $this->post('/scan-packing', $this->payload())->assertSessionHasNoErrors();
     }
 
-    public function test_packing_without_accessory_is_rejected(): void
+    public function test_packing_without_accessory_is_ignored_when_server_derives_requirements(): void
     {
         $this->actingAs($this->user)
             ->post('/scan-packing', $this->payload(['accessories' => []]))
-            ->assertSessionHasErrors('accessories');
+            ->assertSessionHasNoErrors();
 
-        $this->assertDatabaseCount('packing', 0);
-        $this->assertDatabaseCount('packing_accessories', 0);
+        $this->assertDatabaseCount('packing_accessories', 1);
     }
 
-    public function test_duplicate_or_invalid_accessory_prevents_the_complete_transaction(): void
+    public function test_invalid_client_accessory_is_ignored_in_favor_of_fixed_body_requirement(): void
     {
         $this->actingAs($this->user)->post('/scan-packing', $this->payload([
-            'accessories' => [
-                ['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 1],
-                ['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 0],
-            ],
-        ]))->assertSessionHasErrors(['accessories.1.aksesori_id', 'accessories.1.quantity']);
+            'accessories' => [['aksesori_id' => 999999, 'quantity' => 999]],
+        ]))->assertSessionHasNoErrors();
 
-        $this->assertDatabaseCount('packing', 0);
-        $this->assertDatabaseCount('packing_accessories', 0);
+        $this->assertDatabaseCount('packing', 1);
+        $this->assertDatabaseHas('packing_accessories', ['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 1]);
+        $this->assertDatabaseCount('packing_accessories', 1);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 1);
+        $this->assertSame(9, $this->aksesoriSatu->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
     }
 
     public function test_insufficient_stock_rolls_back_entire_packing_and_keeps_qr_available(): void
     {
-        $this->aksesoriDua->update(['stok' => 2]);
-
+        $this->aksesoriSatu->update(['stok' => 0]);
         $response = $this->actingAs($this->user)->post('/scan-packing', $this->payload());
 
-        $response->assertSessionHasErrors([
-            'accessories' => 'Stok aksesori BT-002 tidak cukup. Tersedia: 2, kebutuhan: 4.',
-        ]);
+        $response->assertSessionHasErrors('accessories');
         $this->assertDatabaseCount('packing', 0);
         $this->assertDatabaseCount('packing_accessories', 0);
         $this->assertDatabaseCount('pergerakan_stok_aksesori', 0);
-        $this->assertSame(10, $this->aksesoriSatu->fresh()->stok);
-        $this->assertSame(2, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(0, $this->aksesoriSatu->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
 
-        $this->aksesoriDua->update(['stok' => 4]);
+        $this->aksesoriSatu->update(['stok' => 1]);
 
         $this->actingAs($this->user)
             ->post('/scan-packing', $this->payload())
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('packing', ['qrcode_kardus' => 'PN1234567890ABCDE']);
+    }
+
+    public function test_tangki_uses_three_fixed_parts_and_ignores_client_selection(): void
+    {
+        $first = Aksesori::create(['aksesori' => 'PART-003848-IMP', 'part_number' => 'PART-003848-IMP', 'description' => 'Tangki 1', 'stok' => 1]);
+        $third = Aksesori::create(['aksesori' => 'PART-003850-IMP', 'part_number' => 'PART-003850-IMP', 'description' => 'Tangki 3', 'stok' => 1]);
+
+        $this->actingAs($this->user)->post('/scan-packing', $this->payload([
+            'jenis' => 'Tangki',
+            'accessories' => [['aksesori_id' => $this->aksesoriSatu->id, 'quantity' => 999]],
+        ]))->assertSessionHasNoErrors()->assertSessionHas('scan_detail.total_aksesori', 3);
+
+        $packing = Packing::firstOrFail();
+        foreach ([$first, $this->aksesoriDua, $third] as $aksesori) {
+            $this->assertDatabaseHas('packing_accessories', ['packing_id' => $packing->id, 'aksesori_id' => $aksesori->id, 'quantity' => 1]);
+            $this->assertDatabaseHas('pergerakan_stok_aksesori', ['packing_id' => $packing->id, 'aksesori_id' => $aksesori->id, 'quantity' => 1]);
+        }
+        $this->assertDatabaseCount('packing_accessories', 3);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 3);
+        $this->assertSame(0, $first->fresh()->stok);
+        $this->assertSame(19, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(0, $third->fresh()->stok);
+        $this->assertSame(10, $this->aksesoriSatu->fresh()->stok);
+    }
+
+    public function test_missing_inactive_and_empty_required_parts_never_write_packing(): void
+    {
+        foreach (['missing', 'inactive', 'empty'] as $case) {
+            if ($case === 'inactive') {
+                $this->aksesoriSatu->update(['is_active' => false]);
+            }
+            if ($case === 'empty') {
+                $this->aksesoriSatu->update(['is_active' => true, 'stok' => 0]);
+            }
+
+            $this->actingAs($this->user)->post('/scan-packing', $this->payload(['jenis' => $case === 'missing' ? 'Tangki' : 'Body']))
+                ->assertSessionHasErrors('accessories');
+            $this->assertDatabaseCount('packing', 0);
+            $this->assertDatabaseCount('packing_accessories', 0);
+            $this->assertDatabaseCount('pergerakan_stok_aksesori', 0);
+            $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
+        }
+    }
+
+    public function test_tangki_late_out_of_stock_part_does_not_consume_other_parts(): void
+    {
+        $first = Aksesori::create(['aksesori' => 'PART-003848-IMP', 'part_number' => 'PART-003848-IMP', 'description' => 'Tangki 1', 'stok' => 1]);
+        $third = Aksesori::create(['aksesori' => 'PART-003850-IMP', 'part_number' => 'PART-003850-IMP', 'description' => 'Tangki 3', 'stok' => 0]);
+
+        $this->actingAs($this->user)->post('/scan-packing', $this->payload(['jenis' => 'Tangki']))
+            ->assertSessionHasErrors('accessories');
+        $this->assertDatabaseCount('packing', 0);
+        $this->assertDatabaseCount('packing_accessories', 0);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 0);
+        $this->assertSame(1, $first->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(0, $third->fresh()->stok);
+    }
+
+    public function test_failure_during_tangki_second_stock_movement_rolls_back_all_parts(): void
+    {
+        $first = Aksesori::create(['aksesori' => 'PART-003848-IMP', 'part_number' => 'PART-003848-IMP', 'description' => 'Tangki 1', 'stok' => 2]);
+        $third = Aksesori::create(['aksesori' => 'PART-003850-IMP', 'part_number' => 'PART-003850-IMP', 'description' => 'Tangki 3', 'stok' => 2]);
+        $attempts = 0;
+        PergerakanStokAksesori::creating(function () use (&$attempts) {
+            if (++$attempts === 2) {
+                throw ValidationException::withMessages(['accessories' => 'Simulated movement failure.']);
+            }
+        });
+
+        try {
+            $this->actingAs($this->user)->post('/scan-packing', $this->payload(['jenis' => 'Tangki']))
+                ->assertSessionHasErrors('accessories');
+        } finally {
+            PergerakanStokAksesori::flushEventListeners();
+        }
+
+        $this->assertDatabaseCount('packing', 0);
+        $this->assertDatabaseCount('packing_accessories', 0);
+        $this->assertDatabaseCount('pergerakan_stok_aksesori', 0);
+        $this->assertSame(2, $first->fresh()->stok);
+        $this->assertSame(20, $this->aksesoriDua->fresh()->stok);
+        $this->assertSame(2, $third->fresh()->stok);
     }
 }

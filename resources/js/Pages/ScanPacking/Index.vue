@@ -3,7 +3,6 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout.vue";
 import { Head, useForm } from "@inertiajs/vue3";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { IconBox } from "@tabler/icons-vue";
 
@@ -17,7 +16,6 @@ type Merk = {
 
 type Item = { id: number; [key: string]: string | number };
 type Aksesori = { id: number; part_number: string; description: string; stok: number };
-type AccessorySelection = { aksesori_id: number; quantity: number };
 
 const props = defineProps<{
     tampilkan_grade: boolean;
@@ -25,6 +23,7 @@ const props = defineProps<{
     warnas: Item[];
     gudangs: Item[];
     aksesoris: Aksesori[];
+    aksesori_packing: Record<string, string[]>;
 }>();
 
 const qrInput = ref<HTMLInputElement | null>(null);
@@ -36,25 +35,14 @@ const form = useForm({
     merk_id: "",
     warna_id: "",
     gudang_id: "",
-    accessories: [] as AccessorySelection[],
+    accessories: [] as Array<{ aksesori_id: number; quantity: number }>,
 });
 
 const selectedMerk = computed(() => props.merks.find(item => String(item.id) === String(form.merk_id)));
-const selectedAccessory = (id: number) => form.accessories.find(item => item.aksesori_id === id);
-
-const toggleAccessory = (id: number, checked: boolean) => {
-    form.clearErrors("accessories");
-
-    if (checked) {
-        if (!selectedAccessory(id)) {
-            form.accessories.push({ aksesori_id: id, quantity: 1 });
-        }
-
-        return;
-    }
-
-    form.accessories = form.accessories.filter(item => item.aksesori_id !== id);
-};
+const requiredAccessories = computed(() => (props.aksesori_packing[form.jenis] || []).map(partNumber => ({
+    partNumber,
+    item: props.aksesoris.find(item => item.part_number === partNumber),
+})));
 
 const focusQr = () => nextTick(() => qrInput.value?.focus());
 const focusProduk = () => nextTick(() => produkInput.value?.focus());
@@ -100,22 +88,9 @@ const validateBeforeScan = () => {
         form.setError("qrcode_produk", "QR produk harus DN diikuti 8 digit angka.");
     }
 
-    if (!form.accessories.length) {
-        form.setError("accessories", "Pilih minimal satu aksesori sebelum memindai QR.");
-    }
-
-    if (form.accessories.some(item => !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1)) {
-        form.setError("accessories", "Quantity aksesori minimal 1.");
-    }
-
-    const melebihiStok = form.accessories.find(selection => {
-        const aksesori = props.aksesoris.find(item => item.id === selection.aksesori_id);
-        return aksesori && Number(selection.quantity) > aksesori.stok;
-    });
-
-    if (melebihiStok) {
-        const aksesori = props.aksesoris.find(item => item.id === melebihiStok.aksesori_id)!;
-        form.setError("accessories", `Quantity ${aksesori.part_number} melebihi stok tersedia (${aksesori.stok}).`);
+    const unavailable = requiredAccessories.value.find(({ item }) => !item || item.stok < 1);
+    if (unavailable) {
+        form.setError("accessories", `Aksesori ${unavailable.partNumber} tidak tersedia atau stok tidak cukup.`);
     }
 
     return !form.hasErrors;
@@ -206,34 +181,17 @@ onMounted(focusQr);
                     <div class="space-y-3">
                         <div>
                             <Label>Aksesori</Label>
-                            <p class="text-sm text-muted-foreground">Pilih minimal satu aksesori dan sesuaikan quantity.</p>
+                            <p class="text-sm text-muted-foreground">Aksesori dipilih otomatis sesuai jenis, masing-masing 1 unit.</p>
                         </div>
                         <div class="space-y-2 rounded-md border p-3">
-                            <div v-for="item in aksesoris" :key="item.id" class="grid grid-cols-[auto_1fr_6rem] items-center gap-3 rounded-md border p-3">
-                                <input
-                                    :id="`aksesori-${item.id}`"
-                                    type="checkbox"
-                                    class="size-4"
-                                    :checked="Boolean(selectedAccessory(item.id))"
-                                    :disabled="item.stok < 1"
-                                    @change="toggleAccessory(item.id, ($event.target as HTMLInputElement).checked)"
-                                />
-                                <Label :for="`aksesori-${item.id}`" class="cursor-pointer">
-                                    <span>{{ item.part_number }} - {{ item.description }}</span>
-                                    <span class="block text-xs text-muted-foreground">Stok tersedia: {{ item.stok }}</span>
-                                </Label>
-                                <Input
-                                    v-if="selectedAccessory(item.id)"
-                                    v-model.number="selectedAccessory(item.id)!.quantity"
-                                    type="number"
-                                    min="1"
-                                    :max="item.stok"
-                                    :disabled="item.stok < 1"
-                                    aria-label="Quantity aksesori"
-                                />
-                                <span v-else />
+                            <div v-for="entry in requiredAccessories" :key="entry.partNumber" class="flex items-center gap-3 rounded-md border p-3">
+                                <input type="checkbox" class="size-4" checked disabled :aria-label="`Aksesori wajib ${entry.partNumber}`" />
+                                <div class="flex-1 text-sm">
+                                    <span>{{ entry.partNumber }}<template v-if="entry.item"> - {{ entry.item.description }}</template></span>
+                                    <span class="block text-xs text-muted-foreground">{{ entry.item ? `Stok tersedia: ${entry.item.stok}` : 'Tidak tersedia atau tidak aktif' }}</span>
+                                </div>
+                                <span class="text-sm font-semibold">1 unit</span>
                             </div>
-                            <p v-if="!aksesoris.length" class="py-4 text-center text-sm text-muted-foreground">Belum ada aksesori aktif.</p>
                         </div>
                         <p class="text-sm text-destructive">{{ form.errors.accessories }}</p>
                     </div>

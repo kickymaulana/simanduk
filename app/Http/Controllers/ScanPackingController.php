@@ -19,6 +19,11 @@ use Inertia\Inertia;
 
 class ScanPackingController extends Controller
 {
+    private const AKSESORI_PACKING = [
+        'Body' => ['PART-003847-IMP'],
+        'Tangki' => ['PART-003848-IMP', 'PART-003849-IMP', 'PART-003850-IMP'],
+    ];
+
     public function index()
     {
         $tampilkanGrade = Setting::boolean('tampilkan_grade_scan_packing');
@@ -35,6 +40,7 @@ class ScanPackingController extends Controller
             'merks' => $merks->get($tampilkanGrade ? ['id', 'kualitas_id', 'merk'] : ['id', 'merk']),
             'warnas' => Warna::orderBy('warna')->get(['id', 'warna']),
             'gudangs' => Gudang::where('is_active', true)->orderBy('gudang')->get(['id', 'gudang']),
+            'aksesori_packing' => self::AKSESORI_PACKING,
             'aksesoris' => Aksesori::where('is_active', true)
                 ->orderBy('part_number')
                 ->get(['id', 'part_number', 'description', 'stok']),
@@ -55,9 +61,6 @@ class ScanPackingController extends Controller
             'merk_id' => ['required', Rule::exists('merk', 'id')->where('is_active', true)],
             'warna_id' => ['required', 'exists:warna,id'],
             'gudang_id' => ['required', Rule::exists('gudang', 'id')->where('is_active', true)],
-            'accessories' => ['required', 'array', 'min:1'],
-            'accessories.*.aksesori_id' => ['required', 'distinct', Rule::exists('aksesori', 'id')->where('is_active', true)],
-            'accessories.*.quantity' => ['required', 'integer', 'min:1'],
         ], [
             'qrcode_kardus.required' => 'QR kardus wajib dipindai.',
             'qrcode_kardus.regex' => 'QR kardus harus PN diikuti 15 karakter huruf atau angka.',
@@ -66,9 +69,6 @@ class ScanPackingController extends Controller
             'qrcode_produk.regex' => 'QR produk harus DN diikuti 8 digit angka.',
             'qrcode_produk.exists' => 'QR produk belum terdaftar.',
             'merk_id.exists' => 'Merk tidak aktif atau tidak valid.',
-            'accessories.required' => 'Pilih minimal satu aksesori.',
-            'accessories.min' => 'Pilih minimal satu aksesori.',
-            'accessories.*.aksesori_id.distinct' => 'Aksesori tidak boleh dipilih lebih dari satu kali.',
         ]);
 
         $merk = Merk::whereKey($data['merk_id'])
@@ -88,26 +88,31 @@ class ScanPackingController extends Controller
                     throw ValidationException::withMessages(['qrcode_produk' => 'Produk sudah dipacking pada kardus lain.']);
                 }
 
-                $quantities = collect($data['accessories'])->keyBy('aksesori_id');
-                $aksesoris = Aksesori::whereIn('id', $quantities->keys())
-                    ->orderBy('id')
+                $requiredPartNumbers = array_fill_keys(self::AKSESORI_PACKING[$data['jenis']], 1);
+                $aksesoris = Aksesori::whereIn('part_number', array_keys($requiredPartNumbers))
                     ->lockForUpdate()
                     ->get()
-                    ->keyBy('id');
+                    ->keyBy('part_number');
 
-                foreach ($quantities as $aksesoriId => $selection) {
-                    $aksesori = $aksesoris->get($aksesoriId);
-                    $quantity = (int) $selection['quantity'];
+                foreach ($requiredPartNumbers as $partNumber => $quantity) {
+                    $aksesori = $aksesoris->get($partNumber);
 
-                    if (! $aksesori || $aksesori->stok < $quantity) {
-                        $partNumber = $aksesori?->part_number ?? "ID {$aksesoriId}";
-                        $stok = $aksesori?->stok ?? 0;
-
+                    if (! $aksesori || ! $aksesori->is_active) {
                         throw ValidationException::withMessages([
-                            'accessories' => "Stok aksesori {$partNumber} tidak cukup. Tersedia: {$stok}, kebutuhan: {$quantity}.",
+                            'accessories' => "Aksesori wajib {$partNumber} tidak tersedia atau tidak aktif.",
+                        ]);
+                    }
+
+                    if ($aksesori->stok < $quantity) {
+                        throw ValidationException::withMessages([
+                            'accessories' => "Stok aksesori {$partNumber} tidak cukup. Tersedia: {$aksesori->stok}, kebutuhan: {$quantity}.",
                         ]);
                     }
                 }
+
+                $requiredAccessories = collect($requiredPartNumbers)->map(function (int $quantity, string $partNumber) use ($aksesoris) {
+                    return ['aksesori_id' => $aksesoris->get($partNumber)->id, 'quantity' => $quantity];
+                })->values()->all();
 
                 $packing = Packing::create([
                     'qrcode_kardus' => $data['qrcode_kardus'],
@@ -120,11 +125,10 @@ class ScanPackingController extends Controller
                     'user_id' => $request->user()->id,
                 ]);
 
-                $packing->accessories()->createMany($data['accessories']);
+                $packing->accessories()->createMany($requiredAccessories);
 
-                foreach ($quantities as $aksesoriId => $selection) {
-                    $aksesori = $aksesoris->get($aksesoriId);
-                    $quantity = (int) $selection['quantity'];
+                foreach ($requiredPartNumbers as $partNumber => $quantity) {
+                    $aksesori = $aksesoris->get($partNumber);
                     $stokSebelum = $aksesori->stok;
                     $stokSesudah = $stokSebelum - $quantity;
 
